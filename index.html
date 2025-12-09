@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>數獨遊戲</title>
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 設置 Inter 字體為主要字體 */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7fafc; /* Light gray background */
+        }
+
+        /* 數獨網格的特殊樣式 */
+        .sudoku-grid {
+            display: grid;
+            grid-template-columns: repeat(9, 1fr);
+            grid-template-rows: repeat(9, 1fr);
+            border: 4px solid #3b82f6; /* Blue border for the main grid */
+        }
+
+        .cell {
+            width: 100%;
+            height: 0;
+            padding-bottom: 100%; /* Make cells square */
+            position: relative;
+            border: 1px solid #d1d5db; /* Light gray border for all cells */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.25rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background-color 0.15s ease;
+        }
+
+        .cell-input {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            text-align: center;
+            font-size: 1.25rem;
+            font-weight: 500;
+            border: none;
+            outline: none;
+            cursor: pointer;
+            background-color: transparent;
+            color: #1f2937; /* Dark gray for user input */
+        }
+
+        /* 粗體邊框來區分 3x3 宮格 */
+        .cell:nth-child(3n) {
+            border-right-width: 3px;
+            border-right-color: #93c5fd; /* Lighter blue for 3x3 separation */
+        }
+        .cell:nth-child(9n) {
+            border-right-width: 1px; /* Reset the very right edge */
+            border-right-color: #d1d5db;
+        }
+
+        .row-separator {
+            border-bottom-width: 3px;
+            border-bottom-color: #93c5fd;
+        }
+
+        /* 初始固定數字的樣式 */
+        .fixed-number {
+            font-weight: 700;
+            color: #374151; /* Darker gray for fixed numbers */
+            background-color: #e5e7eb; /* Slightly darker background for fixed cells */
+        }
+
+        /* 選擇中的單元格 */
+        .selected {
+            background-color: #bfdbfe; /* Light blue for selected cell */
+        }
+
+        /* 錯誤數字的樣式 */
+        .error {
+            color: #ef4444; /* Red color for incorrect user input */
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8 min-h-screen flex items-center justify-center">
+
+    <div class="max-w-xl w-full bg-white p-6 md:p-10 shadow-2xl rounded-xl">
+        <h1 class="text-4xl font-extrabold text-center text-gray-800 mb-6">數獨挑戰</h1>
+        
+        <!-- 控制區塊 -->
+        <div class="flex flex-col md:flex-row justify-between items-center space-y-4 md:space-y-0 md:space-x-4 mb-6">
+            <div class="flex items-center space-x-2 w-full md:w-auto">
+                <label for="difficulty" class="text-gray-600 font-medium whitespace-nowrap">難度:</label>
+                <select id="difficulty" class="p-2 border border-gray-300 rounded-lg shadow-sm focus:ring-blue-500 focus:border-blue-500 w-full">
+                    <option value="35">簡單 (約 35 挖空)</option>
+                    <option value="45" selected>中等 (約 45 挖空)</option>
+                    <option value="55">困難 (約 55 挖空)</option>
+                </select>
+            </div>
+            <button id="newGameBtn" class="w-full md:w-auto px-4 py-2 bg-blue-500 text-white font-semibold rounded-lg shadow-md hover:bg-blue-600 transition duration-150">
+                新遊戲
+            </button>
+            <button id="solveBtn" class="w-full md:w-auto px-4 py-2 bg-red-500 text-white font-semibold rounded-lg shadow-md hover:bg-red-600 transition duration-150">
+                顯示解答
+            </button>
+        </div>
+
+        <!-- 遊戲狀態訊息 -->
+        <div id="message" class="text-center text-lg font-medium h-6 mb-4 text-gray-600">
+            請點擊 **新遊戲** 開始挑戰！
+        </div>
+
+        <!-- 數獨網格 -->
+        <div id="sudokuGrid" class="sudoku-grid aspect-square max-w-lg mx-auto">
+            <!-- 網格將由 JavaScript 動態生成 -->
+        </div>
+
+        <!-- 數字輸入鍵盤 (適用於觸摸屏或方便輸入) -->
+        <div id="inputPad" class="grid grid-cols-10 gap-2 mt-8 max-w-lg mx-auto">
+            <!-- 數字 1-9 -->
+            <template id="keypad-template">
+                <button class="key-btn col-span-1 p-3 bg-gray-100 text-gray-800 font-bold rounded-lg shadow-sm hover:bg-gray-200 transition duration-100"></button>
+            </template>
+            <!-- 清除鍵 -->
+            <button data-value="0" class="key-btn col-span-1 p-3 bg-yellow-400 text-white font-bold rounded-lg shadow-sm hover:bg-yellow-500 transition duration-100">
+                清空
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // 全域變數
+        let currentBoard = []; // 當前遊戲盤面 (玩家輸入的內容)
+        let solutionBoard = []; // 完整的解答盤面
+        let fixedBoard = []; // 初始固定的數字 (用於檢查是否可修改)
+        let selectedCell = null; // 當前選中的單元格 {row, col}
+        
+        const GRID_SIZE = 9;
+        const BOX_SIZE = 3;
+
+        const sudokuGridElement = document.getElementById('sudokuGrid');
+        const messageElement = document.getElementById('message');
+        const newGameBtn = document.getElementById('newGameBtn');
+        const solveBtn = document.getElementById('solveBtn');
+        const difficultySelect = document.getElementById('difficulty');
+        const inputPadElement = document.getElementById('inputPad');
+
+        // --- 數獨核心邏輯 ---
+
+        /**
+         * 檢查在給定位置放入數字是否合法 (行、列、宮格)
+         * @param {number[][]} board 盤面
+         * @param {number} num 欲填入的數字
+         * @param {number} row 行索引 (0-8)
+         * @param {number} col 列索引 (0-8)
+         * @returns {boolean} 是否合法
+         */
+        function isValid(board, num, row, col) {
+            // 檢查行
+            for (let c = 0; c < GRID_SIZE; c++) {
+                if (board[row][c] === num) return false;
+            }
+
+            // 檢查列
+            for (let r = 0; r < GRID_SIZE; r++) {
+                if (board[r][col] === num) return false;
+            }
+
+            // 檢查 3x3 宮格
+            const boxRowStart = Math.floor(row / BOX_SIZE) * BOX_SIZE;
+            const boxColStart = Math.floor(col / BOX_SIZE) * BOX_SIZE;
+            
+            for (let r = 0; r < BOX_SIZE; r++) {
+                for (let c = 0; c < BOX_SIZE; c++) {
+                    if (board[boxRowStart + r][boxColStart + c] === num) return false;
+                }
+            }
+
+            return true;
+        }
+        
+        /**
+         * 尋找盤面上第一個空的 (0) 位置
+         * @param {number[][]} board 盤面
+         * @returns {{row: number, col: number} | null} 空格的位置或 null
+         */
+        function findEmpty(board) {
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    if (board[r][c] === 0) {
+                        return { row: r, col: c };
+                    }
+                }
+            }
+            return null;
+        }
+
+        /**
+         * 使用回溯法解決數獨 (主要用於生成完整解)
+         * @param {number[][]} board 盤面
+         * @returns {boolean} 是否成功解決
+         */
+        function solveBoard(board) {
+            const emptyPos = findEmpty(board);
+
+            if (!emptyPos) return true; // 已解決
+            const { row, col } = emptyPos;
+
+            // 隨機嘗試 1-9 的數字，使生成器更隨機
+            const nums = [1, 2, 3, 4, 5, 6, 7, 8, 9].sort(() => Math.random() - 0.5);
+
+            for (const num of nums) {
+                if (isValid(board, num, row, col)) {
+                    board[row][col] = num;
+                    if (solveBoard(board)) {
+                        return true;
+                    }
+                    board[row][col] = 0; // 回溯
+                }
+            }
+            return false;
+        }
+
+        /**
+         * 生成一個完整的、已解決的數獨盤面
+         * @returns {number[][]} 完整的數獨盤面
+         */
+        function generateFullBoard() {
+            const board = Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(0));
+            solveBoard(board);
+            return board;
+        }
+
+        /**
+         * 從完整盤面挖空數字，生成遊戲盤面
+         * @param {number[][]} fullBoard 完整的盤面
+         * @param {number} holes 欲挖空的數量
+         * @returns {{game: number[][], solution: number[][]}} 包含遊戲盤面和解答
+         */
+        function generateGameBoard(fullBoard, holes) {
+            const gameBoard = fullBoard.map(arr => [...arr]);
+            const solution = fullBoard.map(arr => [...arr]); // 儲存完整解答
+
+            let cells = [];
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    cells.push({ r, c });
+                }
+            }
+            cells.sort(() => Math.random() - 0.5); // 隨機排序
+
+            let holesCount = 0;
+            for (const cell of cells) {
+                if (holesCount >= holes) break;
+
+                const { r, c } = cell;
+                const temp = gameBoard[r][c];
+                gameBoard[r][c] = 0; // 嘗試挖空
+
+                // 註：嚴格的數獨生成器會在此處進行唯一解檢查。
+                // 為了保持程式碼的簡潔和速度，這裡省略了昂貴的唯一解檢查。
+                // 依賴於隨機挖空在大多數情況下能產生唯一解的盤面。
+                
+                // 簡化處理：只要挖空能保持可解性 (此處假設可解即為唯一解，雖然不嚴謹)
+                // 這裡其實不需要檢查，因為我們知道 fullBoard 是可解的
+                
+                holesCount++;
+            }
+
+            return { game: gameBoard, solution };
+        }
+
+        // --- GUI 渲染與互動 ---
+
+        /**
+         * 渲染數獨網格到 DOM
+         * @param {number[][]} board 欲渲染的盤面
+         * @param {number[][]} initialBoard 初始固定的盤面 (用於樣式區分)
+         * @param {boolean} showErrors 是否顯示錯誤
+         */
+        function renderBoard(board, initialBoard, showErrors = true) {
+            sudokuGridElement.innerHTML = '';
+            
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    const cellDiv = document.createElement('div');
+                    cellDiv.classList.add('cell', 'relative');
+                    cellDiv.dataset.row = r;
+                    cellDiv.dataset.col = c;
+
+                    // 3x3 宮格底部邊界樣式
+                    if ((r + 1) % BOX_SIZE === 0 && r !== GRID_SIZE - 1) {
+                        cellDiv.classList.add('row-separator');
+                    }
+                    
+                    const isFixed = initialBoard[r][c] !== 0;
+                    
+                    if (isFixed) {
+                        // 固定數字
+                        cellDiv.classList.add('fixed-number');
+                        cellDiv.textContent = board[r][c];
+                    } else {
+                        // 玩家可輸入的單元格
+                        cellDiv.dataset.editable = 'true';
+                        cellDiv.addEventListener('click', handleCellSelect);
+                        
+                        const cellInput = document.createElement('input');
+                        cellInput.type = 'number';
+                        cellInput.maxLength = 1;
+                        cellInput.min = 1;
+                        cellInput.max = 9;
+                        cellInput.classList.add('cell-input', 'text-center');
+                        cellInput.value = board[r][c] === 0 ? '' : board[r][c];
+                        cellInput.readOnly = true; // 使用點擊事件和虛擬鍵盤/數字鍵盤
+                        cellInput.dataset.row = r;
+                        cellInput.dataset.col = c;
+                        
+                        // 檢查錯誤 (只檢查玩家輸入的部分)
+                        if (showErrors && board[r][c] !== 0 && board[r][c] !== solutionBoard[r][c]) {
+                            cellInput.classList.add('error');
+                        }
+
+                        cellDiv.appendChild(cellInput);
+                    }
+                    
+                    sudokuGridElement.appendChild(cellDiv);
+                }
+            }
+        }
+        
+        /**
+         * 處理單元格點擊選擇事件
+         */
+        function handleCellSelect(event) {
+            // 清除之前的選中狀態
+            document.querySelectorAll('.cell.selected').forEach(cell => {
+                cell.classList.remove('selected');
+            });
+
+            const cellDiv = event.currentTarget;
+            cellDiv.classList.add('selected');
+
+            const r = parseInt(cellDiv.dataset.row);
+            const c = parseInt(cellDiv.dataset.col);
+            
+            selectedCell = { row: r, col: c, element: cellDiv };
+        }
+
+        /**
+         * 處理玩家透過虛擬鍵盤或數字鍵輸入
+         * @param {number} value 欲填入的數字 (1-9) 或 0 (清空)
+         */
+        function handleInput(value) {
+            if (!selectedCell) {
+                messageElement.textContent = "⚠️ 請先點擊一個空白格子！";
+                return;
+            }
+
+            const { row, col, element } = selectedCell;
+            const inputElement = element.querySelector('.cell-input');
+            
+            if (!inputElement) return; // 應該是固定數字，但此處已處理
+
+            const num = parseInt(value);
+            
+            // 更新內部盤面數據
+            currentBoard[row][col] = num;
+            
+            // 更新輸入欄位顯示
+            inputElement.value = num === 0 ? '' : num;
+            
+            // 清除錯誤樣式
+            inputElement.classList.remove('error');
+            
+            // 檢查是否正確或錯誤 (立即反饋)
+            if (num !== 0 && num !== solutionBoard[row][col]) {
+                 inputElement.classList.add('error');
+                 messageElement.textContent = "❌ 數字錯誤！請再想想。";
+            } else if (num !== 0) {
+                 // 檢查是否符合數獨規則 (雖然可能不是最終答案)
+                 if (!isValid(currentBoard, num, row, col)) {
+                    messageElement.textContent = "⚠️ 規則不合法！行/列/宮格重複。";
+                 } else {
+                    messageElement.textContent = "✅ 數字合法！繼續努力。";
+                 }
+            } else {
+                messageElement.textContent = "數字已清空。";
+            }
+            
+            // 檢查是否勝利
+            checkWinCondition();
+        }
+
+        /**
+         * 檢查勝利條件
+         */
+        function checkWinCondition() {
+            let isFull = true;
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    if (currentBoard[r][c] === 0) {
+                        isFull = false;
+                        break;
+                    }
+                }
+                if (!isFull) break;
+            }
+
+            if (isFull) {
+                // 檢查是否與解答一致
+                let isCorrect = true;
+                for (let r = 0; r < GRID_SIZE; r++) {
+                    for (let c = 0; c < GRID_SIZE; c++) {
+                        if (currentBoard[r][c] !== solutionBoard[r][c]) {
+                            isCorrect = false;
+                            break;
+                        }
+                    }
+                    if (!isCorrect) break;
+                }
+
+                if (isCorrect) {
+                    messageElement.textContent = "🎉 恭喜！您成功解開了數獨！";
+                    // 禁用輸入
+                    sudokuGridElement.querySelectorAll('[data-editable]').forEach(cell => cell.removeEventListener('click', handleCellSelect));
+                    inputPadElement.querySelectorAll('.key-btn').forEach(btn => btn.disabled = true);
+                } else {
+                    messageElement.textContent = "🤔 盤面已填滿，但仍有錯誤！";
+                }
+            }
+        }
+
+        /**
+         * 啟動新遊戲
+         */
+        function startNewGame() {
+            const difficulty = parseInt(difficultySelect.value);
+            
+            // 1. 生成盤面
+            const fullBoard = generateFullBoard();
+            const { game, solution } = generateGameBoard(fullBoard, difficulty);
+
+            currentBoard = game.map(arr => [...arr]);
+            solutionBoard = solution.map(arr => [...arr]);
+            fixedBoard = game.map(arr => [...arr]); // 儲存初始遊戲盤面作為固定數字的依據
+
+            // 2. 渲染盤面
+            renderBoard(currentBoard, fixedBoard, true);
+            
+            // 3. 重置狀態
+            messageElement.textContent = `🧩 新遊戲開始！難度: ${difficulty} 個挖空。`;
+            selectedCell = null;
+            inputPadElement.querySelectorAll('.key-btn').forEach(btn => btn.disabled = false);
+            solveBtn.disabled = false;
+        }
+
+        /**
+         * 顯示解答
+         */
+        function solveGame() {
+            // 使用解答盤面渲染
+            renderBoard(solutionBoard, fixedBoard, false);
+            messageElement.textContent = "🔍 這是數獨的完整解答。";
+            // 禁用輸入
+            sudokuGridElement.querySelectorAll('[data-editable]').forEach(cell => cell.removeEventListener('click', handleCellSelect));
+            inputPadElement.querySelectorAll('.key-btn').forEach(btn => btn.disabled = true);
+            solveBtn.disabled = true;
+        }
+        
+        /**
+         * 建立虛擬鍵盤
+         */
+        function setupKeypad() {
+            const template = document.getElementById('keypad-template');
+            for (let i = 1; i <= 9; i++) {
+                const clone = template.content.cloneNode(true);
+                const button = clone.querySelector('.key-btn');
+                button.textContent = i;
+                button.dataset.value = i;
+                inputPadElement.insertBefore(clone, inputPadElement.lastElementChild);
+            }
+            
+            // 為所有按鈕添加事件監聽器
+            inputPadElement.querySelectorAll('.key-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    handleInput(btn.dataset.value);
+                });
+            });
+
+            // 監聽鍵盤輸入 (只處理數字和清除鍵)
+            document.addEventListener('keydown', (e) => {
+                if (e.key >= '1' && e.key <= '9') {
+                    handleInput(e.key);
+                } else if (e.key === '0' || e.key === 'Backspace' || e.key === 'Delete') {
+                    handleInput('0');
+                }
+            });
+        }
+        
+        //--- 程式初始化 ---
+        
+        // 1. 設置事件監聽器
+        newGameBtn.addEventListener('click', startNewGame);
+        solveBtn.addEventListener('click', solveGame);
+        
+        // 2. 建立虛擬鍵盤
+        setupKeypad();
+        
+        // 3. 首次啟動遊戲
+        startNewGame();
+        
+    </script>
+</body>
+</html>
